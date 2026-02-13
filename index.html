@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BobnoseWiki</title>
+
+<style>
+body{margin:0;font-family:Arial;background:#f6f6f6}
+.topbar{background:#fff;border-bottom:1px solid #a2a9b1;padding:10px;display:flex;align-items:center;gap:12px}
+.logo img{height:40px}
+.search{flex:1}
+.search input{width:100%;padding:6px}
+.layout{display:flex}
+.sidebar{width:240px;background:#f8f9fa;border-right:1px solid #a2a9b1;padding:12px;height:100vh;overflow:auto}
+.link{color:#0645ad;cursor:pointer;margin:4px 0;display:block}
+.catTitle{font-weight:bold;margin-top:10px}
+.content{padding:20px;max-width:900px}
+.tabs span{margin-right:12px;color:#0645ad;cursor:pointer}
+.tabs span.active{font-weight:bold}
+#loginOverlay{position:fixed;inset:0;background:#000c;display:flex;align-items:center;justify-content:center}
+.loginBox{background:#fff;padding:20px;border:2px solid #000}
+textarea{width:100%;height:160px}
+.historyItem{font-size:13px;border-bottom:1px solid #ccc;padding:4px}
+</style>
+</head>
+
+<body>
+
+<div id="loginOverlay">
+<div class="loginBox">
+<h3>Login</h3>
+<input id="password" type="password">
+<button id="loginBtn">Enter</button>
+<p id="error" style="color:red"></p>
+</div>
+</div>
+
+<div class="topbar">
+  <div class="logo">
+    <img src="logo.png" alt="BobnoseWiki Logo">
+  </div>
+  <div class="search">
+    <input id="searchBox" placeholder="Search pages...">
+  </div>
+</div>
+
+<div class="layout">
+<div class="sidebar" id="sidebar"></div>
+
+<div class="content">
+<div class="tabs">
+<span id="tabRead">Read</span>
+<span id="tabEdit">Edit</span>
+<span id="tabHistory">History</span>
+</div>
+
+<div id="readView"></div>
+
+<div id="editView" style="display:none">
+<input id="editTitle" placeholder="Title"><br><br>
+<input id="editCategory" placeholder="Category"><br><br>
+<textarea id="editContent"></textarea><br>
+<button id="saveBtn">Save</button>
+</div>
+
+<div id="historyView" style="display:none"></div>
+</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyB1ZZ7ah1JXQ4lHt1JwGzlGhNib8N2auyc",
+  authDomain: "bobnose-da095.firebaseapp.com",
+  databaseURL: "https://bobnose-da095-default-rtdb.firebaseio.com",
+  projectId: "bobnose-da095",
+  storageBucket: "bobnose-da095.firebasestorage.app",
+  messagingSenderId: "374534708519",
+  appId: "1:374534708519:web:63722974df58ea61e4dd02"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const wikiRef = ref(db,"pages");
+
+const PASSWORD="Mavik";
+
+let pages={}, current="Main Page";
+
+const sidebar=document.getElementById("sidebar");
+const readView=document.getElementById("readView");
+const editView=document.getElementById("editView");
+const historyView=document.getElementById("historyView");
+
+const editTitle=document.getElementById("editTitle");
+const editCategory=document.getElementById("editCategory");
+const editContent=document.getElementById("editContent");
+
+function cleanKey(s){return s.replace(/[.#$\[\]\/]/g,"").trim();}
+function escapeHTML(s){return s.replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+
+/* LOGIN */
+loginBtn.onclick=()=>{
+  if(password.value===PASSWORD) loginOverlay.style.display="none";
+  else error.textContent="Wrong password";
+};
+
+/* LOAD FIREBASE */
+onValue(wikiRef,snap=>{
+  if(snap.exists()) pages=snap.val();
+  else{
+    pages={"Main Page":{category:"General",content:"Welcome to BobnoseWiki.\nTry [[Creating Pages]]",history:[]}};
+    saveCloud();
+  }
+  renderSidebar();
+  if(!pages[current]) current=Object.keys(pages)[0];
+  loadPage(current);
+});
+
+function saveCloud(){ set(wikiRef,pages); }
+
+/* SIDEBAR */
+function renderSidebar(){
+  sidebar.innerHTML=`<b>Pages</b> <button id="newBtn">+ New</button><hr>`;
+  document.getElementById("newBtn").onclick=createPage;
+
+  const cats={};
+  Object.keys(pages).forEach(p=>{
+    const c=pages[p].category||"Unsorted";
+    if(!cats[c]) cats[c]=[];
+    cats[c].push(p);
+  });
+
+  Object.keys(cats).sort().forEach(cat=>{
+    const ct=document.createElement("div");
+    ct.className="catTitle";
+    ct.textContent=cat;
+    sidebar.appendChild(ct);
+
+    cats[cat].sort().forEach(p=>{
+      const l=document.createElement("span");
+      l.className="link";
+      l.textContent=p;
+      l.onclick=()=>loadPage(p);
+      sidebar.appendChild(l);
+    });
+  });
+}
+
+/* SEARCH */
+searchBox.oninput=()=>{
+  const q=searchBox.value.toLowerCase();
+  document.querySelectorAll(".link").forEach(l=>{
+    l.style.display=l.textContent.toLowerCase().includes(q)?"block":"none";
+  });
+};
+
+/* CREATE */
+function createPage(){
+  let t=cleanKey(prompt("New page title"));
+  if(!t||pages[t]) return;
+  pages[t]={category:"Unsorted",content:"New page content",history:[]};
+  saveCloud();
+  loadPage(t);
+  showTab("edit");
+}
+
+/* WEB MEDIA ONLY */
+function renderWiki(text){
+  let safe = escapeHTML(text);
+
+  /* Images from web links only */
+  safe = safe.replace(/\{\{img:(.*?)\}\}/g, (m, p) => {
+    let src = p.trim();
+    return `<img src="${src}" style="max-width:100%;margin:10px 0;">`;
+  });
+
+  /* Audio from web links only */
+  safe = safe.replace(/\{\{audio:(.*?)\}\}/g, (m, p) => {
+    let src = p.trim();
+    return `<audio controls style="margin:10px 0;">
+              <source src="${src}">
+            </audio>`;
+  });
+
+  /* Wiki links */
+  safe = safe.replace(/\[\[(.*?)\]\]/g, (m, p) => {
+    p = p.trim();
+    if (pages[p]) return `<span class="link" onclick="loadPage('${p.replace(/'/g,"\\'")}')">${p}</span>`;
+    return `<span style="color:red">${p} (missing)</span>`;
+  });
+
+  return safe.replace(/\n/g, "<br>");
+}
+
+/* LOAD */
+function loadPage(t){
+  current=t;
+  const p=pages[t];
+
+  readView.innerHTML=`
+    <h1>${t}</h1>
+    <div>${renderWiki(p.content)}</div>
+    <i>Category: ${p.category}</i>
+  `;
+
+  editTitle.value=t;
+  editCategory.value=p.category;
+  editContent.value=p.content;
+
+  renderHistory();
+  showTab("read");
+}
+window.loadPage=loadPage;
+
+/* SAVE */
+saveBtn.onclick=()=>{
+  if(!pages[current].history) pages[current].history=[];
+  pages[current].history.push({
+    time:new Date().toLocaleString(),
+    content:pages[current].content
+  });
+
+  const newTitle=cleanKey(editTitle.value);
+
+  const updated={
+    category:editCategory.value,
+    content:editContent.value,
+    history:pages[current].history
+  };
+
+  if(newTitle!==current){
+    if(pages[newTitle]) return alert("Page already exists!");
+    delete pages[current];
+    pages[newTitle]=updated;
+    current=newTitle;
+  } else {
+    pages[current]=updated;
+  }
+
+  saveCloud();
+  renderSidebar();
+  loadPage(current);
+};
+
+/* HISTORY */
+function renderHistory(){
+  historyView.innerHTML="";
+  pages[current].history.slice().reverse().forEach(h=>{
+    const d=document.createElement("div");
+    d.className="historyItem";
+    d.textContent=h.time;
+    historyView.appendChild(d);
+  });
+}
+
+/* TABS */
+tabRead.onclick=()=>showTab("read");
+tabEdit.onclick=()=>showTab("edit");
+tabHistory.onclick=()=>showTab("history");
+
+function showTab(t){
+  readView.style.display=t==="read"?"block":"none";
+  editView.style.display=t==="edit"?"block":"none";
+  historyView.style.display=t==="history"?"block":"none";
+  document.querySelectorAll(".tabs span").forEach(s=>s.classList.remove("active"));
+  document.getElementById("tab"+t.charAt(0).toUpperCase()+t.slice(1)).classList.add("active");
+}
+</script>
+
+</body>
+</html>
